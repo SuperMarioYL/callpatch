@@ -18,21 +18,17 @@ import "strings"
 // leading ``` (the opener) or a trailing backtick run (the closing fence, with
 // its opener already stripped by the local server). A fence *inside* an
 // argument's string value is data — coding agents write markdown files through
-// tool calls — so it is never promoted to the whole arguments value.
+// tool calls — so it is never promoted to the whole arguments value. A trailing
+// backtick run only counts as a closing fence when the buffer ends outside a
+// JSON string: when truncation lands inside an open string whose last emitted
+// bytes are a markdown fence, those backticks are content, not the envelope,
+// and are left for BalanceBraces to close.
 //
 // RestitchFence is idempotent: applying it to already-fence-free output is a
 // no-op, so it is safe to run unconditionally before BalanceBraces.
 func RestitchFence(buf []byte) (inner []byte, ok bool) {
 	s := string(buf)
-	trimmed := strings.TrimRight(s, " \t\r\n")
-	trailingBackticks := len(trimmed) - len(strings.TrimRight(trimmed, "`"))
 	hasOpener := strings.HasPrefix(strings.TrimLeft(s, " \t\r\n"), "```")
-	// A closing fence is at least "```", truncated to two backticks at the end of
-	// the stream; a single backtick is more likely a value byte than a fence.
-	hasCloser := trailingBackticks >= 2
-	if !hasOpener && !hasCloser {
-		return buf, false
-	}
 
 	if hasOpener {
 		rest := strings.TrimLeft(s, " \t\r\n")
@@ -46,15 +42,58 @@ func RestitchFence(buf []byte) (inner []byte, ok bool) {
 		}
 		s = rest
 	}
-	// Drop a trailing closing fence, full or truncated, plus surrounding noise.
-	s = strings.TrimRight(s, " \t\r\n")
-	s = strings.TrimRight(s, "`")
-	s = strings.TrimRight(s, " \t\r\n")
+
+	trimmed := strings.TrimRight(s, " \t\r\n")
+	trailingBackticks := len(trimmed) - len(strings.TrimRight(trimmed, "`"))
+	endsInString := endsInsideJSONString(s)
+	// A closing fence is at least "```", truncated to two backticks at the end of
+	// the stream; a single backtick is more likely a value byte than a fence.
+	// Backticks inside an unterminated string are always content.
+	hasCloser := !endsInString && trailingBackticks >= 2
+	if !hasOpener && !hasCloser {
+		return buf, false
+	}
+
+	if !endsInString {
+		// Drop a trailing closing fence, full or truncated, plus surrounding noise.
+		s = strings.TrimRight(s, " \t\r\n")
+		s = strings.TrimRight(s, "`")
+		s = strings.TrimRight(s, " \t\r\n")
+	}
 	if strings.TrimSpace(s) == "" {
 		// The fence carried no inner content; leave the buffer for honest failure.
 		return buf, false
 	}
 	return []byte(s), true
+}
+
+// endsInsideJSONString reports whether a left-to-right scan of s ends inside a
+// JSON string literal, honouring backslash escapes. It deliberately tolerates
+// malformed prefixes (truncated buffers are the input): only the final string
+// state matters.
+func endsInsideJSONString(s string) bool {
+	inString := false
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if inString {
+			switch c {
+			case '\\':
+				escaped = true
+			case '"':
+				inString = false
+			}
+			continue
+		}
+		if c == '"' {
+			inString = true
+		}
+	}
+	return inString
 }
 
 // StripBetween removes every [open ... close] sentinel run from buf, where the

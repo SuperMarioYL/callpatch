@@ -42,6 +42,37 @@ func TestRestitchFence_InValueFenceKept(t *testing.T) {
 	assert.Equal(t, in, out)
 }
 
+// TestRestitchFence_TrailingBackticksInsideOpenStringKept pins the v0.5.0 fix:
+// when truncation lands inside an open JSON string whose last emitted bytes are
+// a markdown fence, the trailing backticks are content, not the closing
+// envelope. Stripping them silently deleted data from the file being written.
+func TestRestitchFence_TrailingBackticksInsideOpenStringKept(t *testing.T) {
+	cases := map[string]string{
+		"short open string":        `{"path":"a.md","content":"` + "```",
+		"readme raw newlines":      `{"path":"README.md","content":"# Hi` + "\n\n```bash\nnpm test\n``` ",
+		"single trailing backtick": `{"path":"README.md","content":"# Hi` + "\n\n```bash\nnpm test\n` ",
+		"escaped quote in string":  `{"a":"x\"` + "```",
+		"closed string fence":      `{"path":"a.md","content":"` + "```" + `"}`,
+	}
+	for name, in := range cases {
+		t.Run(name, func(t *testing.T) {
+			out, ok := RestitchFence([]byte(in))
+			assert.False(t, ok, "in-string backticks must not be treated as the closing fence")
+			assert.Equal(t, in, string(out))
+		})
+	}
+}
+
+// TestRestitchFence_EnvelopePreservesInStringBackticks checks the opener is
+// still stripped from a real fenced envelope while the body's in-string
+// backticks survive for BalanceBraces to close around.
+func TestRestitchFence_EnvelopePreservesInStringBackticks(t *testing.T) {
+	in := "```json\n" + `{"path":"a.md","content":"` + "``` "
+	out, ok := RestitchFence([]byte(in))
+	assert.True(t, ok)
+	assert.Equal(t, `{"path":"a.md","content":"`+"``` ", string(out))
+}
+
 // TestRestitchFence_ClosingFenceOnly covers the documented Qwen3 shape whose
 // opening fence the local server already stripped: the trailing (possibly
 // truncated) closing fence is removed and the JSON is preserved. Pre-fix this
