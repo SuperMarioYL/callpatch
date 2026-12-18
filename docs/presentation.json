@@ -1,16 +1,16 @@
 {
   "name": "CallPatch",
-  "tagline": "Inspect and repair argument JSON from recorded SSE traces.",
+  "tagline": "Inspect and repair tool-call JSON from recorded SSE traces or proxy streams.",
   "architecture": {
-    "title": "Saved SSE to repaired tool-call JSON",
+    "title": "SSE or proxy stream to repaired JSON",
     "nodes": [
       {
-        "title": "SSE trace",
-        "detail": "Recorded data lines"
+        "title": "SSE input",
+        "detail": "Recorded trace or proxy stream"
       },
       {
         "title": "Reassembler",
-        "detail": "tool-call delta buffers"
+        "detail": "choice + tool-call buffers"
       },
       {
         "title": "RepairSpec",
@@ -21,8 +21,8 @@
         "detail": "Fence, quote and brace handling"
       },
       {
-        "title": "CLI output",
-        "detail": "JSON stdout, trace stderr"
+        "title": "repair / serve",
+        "detail": "JSON stdout · proxy SSE stream"
       }
     ],
     "edges": [
@@ -63,11 +63,11 @@
     "result": "Both supplied trace repairs exit successfully; no tool calls or model server are executed."
   },
   "integrations": {
-    "title": "Implemented offline repair routes",
+    "title": "Implemented repair and serve routes",
     "items": [
       {
-        "title": "SSE files",
-        "detail": "OpenAI-compatible recorded deltas"
+        "title": "SSE input",
+        "detail": "Recorded deltas or proxy stream"
       },
       {
         "title": "Qwen3 spec",
@@ -78,12 +78,12 @@
         "detail": "Sentinel and truncation rules"
       },
       {
-        "title": "JSON stdout",
-        "detail": "One tool envelope per call"
+        "title": "repair / serve",
+        "detail": "JSON stdout, proxy SSE stream"
       },
       {
         "title": "Trace stderr",
-        "detail": "Declared strategies and byte counts"
+        "detail": "Declared strategies, byte counts"
       }
     ]
   }

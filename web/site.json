@@ -52,8 +52,8 @@
         "en": "Repair after reassembly"
       },
       "body": {
-        "zh": "按调用索引组合 SSE 参数片段。",
-        "en": "Combine SSE argument fragments by call index."
+        "zh": "按 choice 与调用索引组合 SSE 参数片段。",
+        "en": "Combine SSE argument fragments by choice and call index."
       }
     },
     {
@@ -62,18 +62,18 @@
         "en": "Select model rules"
       },
       "body": {
-        "zh": "RepairSpec 将模型形状与修复策略放在一起。",
-        "en": "RepairSpec keeps model shapes and repair strategies together."
+        "zh": "RepairSpec 将模型形状与修复策略放在一起；真实服务端 id 先精确匹配，再做大小写不敏感的子串匹配。",
+        "en": "RepairSpec keeps model shapes and repair strategies together; real server ids match exactly first, then case-insensitively as a substring."
       }
     },
     {
       "title": {
-        "zh": "截断在字段边界也修复",
-        "en": "Repairs truncation at member boundaries"
+        "zh": "只改真正损坏的参数",
+        "en": "Only repair genuinely broken arguments"
       },
       "body": {
-        "zh": "v0.4.0：截断落在逗号、冒号或键中间时只丢弃残缺成员、保留完整字段；字符串值里的代码围栏不再被误当成外层 fence；上游返回的压缩流也会先解压再修复。",
-        "en": "v0.4.0: truncation at a comma, colon or partial key drops only the incomplete member; a code fence inside a string value is no longer mistaken for the envelope; a compressed upstream stream is decompressed before repair."
+        "zh": "v0.5.0：合法 JSON 即使字符串值里含 sentinel 也原样返回；畸形 SSE 帧、多个 choice 或修复失败时回放上游原始字节；上游流中途读取失败返回 HTTP 502，不虚报 repaired。",
+        "en": "v0.5.0: valid JSON passes through even when a string contains sentinel text; malformed SSE frames, multiple choices or failed repairs replay the original upstream bytes; an upstream read failure returns HTTP 502, never a false repair claim."
       }
     },
     {
@@ -82,8 +82,8 @@
         "en": "Separate result and trace"
       },
       "body": {
-        "zh": "stdout 输出 JSON，stderr 保留诊断信息。",
-        "en": "stdout carries JSON while stderr retains diagnostics."
+        "zh": "stdout 输出 JSON，stderr 保留诊断信息；只有实际交付修复时才记录 repaired 轨迹。",
+        "en": "stdout carries JSON while stderr retains diagnostics; a repaired trace is logged only when the repair is actually delivered."
       }
     }
   ],
@@ -94,8 +94,8 @@
         "en": "Keep format repair at an inspectable boundary"
       },
       "body": {
-        "zh": "流式工具参数可能夹着围栏、sentinel，或缺失闭合字符。CallPatch 读取完整保存的 SSE，先按 tool-call 索引拼接，再运行有限的确定性修复。它让参数可以被检查，不代替调用者判断修复后的含义是否正确。",
-        "en": "Streamed tool arguments may contain fences or sentinels, or lack closing characters. CallPatch reads a saved SSE stream, reassembles calls by index, and applies bounded deterministic repairs. The result is inspectable JSON; callers still judge whether the repaired meaning is correct."
+        "zh": "流式工具参数可能夹着围栏、sentinel，或缺失闭合字符。CallPatch 读取完整保存的 SSE 或本地代理流，先按 choice 与 tool-call 索引拼接，再运行有限的确定性修复。它让参数可以被检查，不代替调用者判断修复后的含义是否正确。",
+        "en": "Streamed tool arguments may contain fences or sentinels, or lack closing characters. CallPatch reads a saved SSE stream or a local proxy stream, reassembles calls by choice and tool-call index, then applies bounded deterministic repairs. The result is inspectable JSON; callers still judge whether the repaired meaning is correct."
       }
     },
     "sections": [
@@ -127,15 +127,15 @@
           "en": "How it works"
         },
         "body": {
-          "zh": "internal/proxy/sse.go 重组 delta；internal/spec 根据模型选择 RepairSpec；internal/repair 处理围栏、引号、sentinel 与括号。repair 子命令把修复后的工具 envelope 写到 stdout；serve 子命令在本地反向代理的流内做同样修复。",
-          "en": "internal/proxy/sse.go reassembles deltas, internal/spec selects a RepairSpec, and internal/repair handles fences, quotes, sentinels and braces. The repair subcommand writes repaired envelopes to stdout; the serve subcommand applies the same repair inside a local reverse proxy."
+          "zh": "internal/proxy/sse.go 重组 delta；internal/spec 根据模型选择 RepairSpec；internal/repair 处理围栏、引号、sentinel 与括号。repair 子命令把修复后的工具 envelope 写到 stdout；serve 子命令在本地反向代理的流内做同样修复：干净流逐字节转发，需要修复时重新合成干净的 OpenAI SSE，无法安全修复时回放原始字节。",
+          "en": "internal/proxy/sse.go reassembles deltas, internal/spec selects a RepairSpec, and internal/repair handles fences, quotes, sentinels and braces. The repair subcommand writes repaired envelopes to stdout; the serve subcommand applies the same repair inside a local reverse proxy: clean streams pass through byte-for-byte, repaired streams are re-emitted as clean OpenAI SSE, and unsafe cases replay the original bytes."
         },
         "image": {
           "light": "/assets/presentation/architecture-light.svg",
           "dark": "/assets/presentation/architecture-dark.svg",
           "alt": {
-            "zh": "internal/proxy/sse.go 重组 delta；internal/spec 根据模型选择 RepairSpec；internal/repair 处理围栏、引号、sentinel 与括号。repair 子命令把修复后的工具 envelope 写到 stdout；serve 子命令在本地反向代理的流内做同样修复。",
-            "en": "internal/proxy/sse.go reassembles deltas, internal/spec selects a RepairSpec, and internal/repair handles fences, quotes, sentinels and braces. The repair subcommand writes repaired envelopes to stdout; the serve subcommand applies the same repair inside a local reverse proxy."
+            "zh": "internal/proxy/sse.go 重组 delta；internal/spec 根据模型选择 RepairSpec；internal/repair 处理围栏、引号、sentinel 与括号。repair 子命令把修复后的工具 envelope 写到 stdout；serve 子命令在本地反向代理的流内做同样修复：干净流逐字节转发，需要修复时重新合成干净的 OpenAI SSE，无法安全修复时回放原始字节。",
+            "en": "internal/proxy/sse.go reassembles deltas, internal/spec selects a RepairSpec, and internal/repair handles fences, quotes, sentinels and braces. The repair subcommand writes repaired envelopes to stdout; the serve subcommand applies the same repair inside a local reverse proxy: clean streams pass through byte-for-byte, repaired streams are re-emitted as clean OpenAI SSE, and unsafe cases replay the original bytes."
           },
           "mobile": {
             "light": "/assets/presentation/architecture-mobile-light.svg",
@@ -149,15 +149,15 @@
           "en": "Capabilities and integration"
         },
         "body": {
-          "zh": "CallPatch 的输入是已记录的失败轨迹，输出是待检查的参数 envelope。它与 Agent 或推理服务分工不同，不负责执行工具、补全任务或保证任意后端兼容。",
-          "en": "CallPatch consumes recorded failure traces and produces argument envelopes for inspection. It does not execute tools, complete an agent task or guarantee arbitrary backend compatibility."
+          "zh": "CallPatch 的输入是已记录的失败轨迹或本地代理流，输出是待检查的参数 envelope。它与 Agent 或推理服务分工不同，不负责执行工具、补全任务或保证任意后端兼容；serve 只处理流式 /v1/chat/completions 响应，上游压缩流会先解压，上游读取失败返回 HTTP 502。",
+          "en": "CallPatch consumes recorded failure traces or local proxy streams and produces argument envelopes for inspection. It does not execute tools, complete an agent task or guarantee arbitrary backend compatibility; serve handles streamed /v1/chat/completions responses only, decompresses compressed upstream streams, and returns HTTP 502 when an upstream read fails."
         },
         "image": {
           "light": "/assets/presentation/integrations-light.svg",
           "dark": "/assets/presentation/integrations-dark.svg",
           "alt": {
-            "zh": "CallPatch 的输入是已记录的失败轨迹，输出是待检查的参数 envelope。它与 Agent 或推理服务分工不同，不负责执行工具、补全任务或保证任意后端兼容。",
-            "en": "CallPatch consumes recorded failure traces and produces argument envelopes for inspection. It does not execute tools, complete an agent task or guarantee arbitrary backend compatibility."
+            "zh": "CallPatch 的输入是已记录的失败轨迹或本地代理流，输出是待检查的参数 envelope。它与 Agent 或推理服务分工不同，不负责执行工具、补全任务或保证任意后端兼容；serve 只处理流式 /v1/chat/completions 响应，上游压缩流会先解压，上游读取失败返回 HTTP 502。",
+            "en": "CallPatch consumes recorded failure traces or local proxy streams and produces argument envelopes for inspection. It does not execute tools, complete an agent task or guarantee arbitrary backend compatibility; serve handles streamed /v1/chat/completions responses only, decompresses compressed upstream streams, and returns HTTP 502 when an upstream read fails."
           },
           "mobile": {
             "light": "/assets/presentation/integrations-mobile-light.svg",
@@ -175,6 +175,26 @@
         "body": {
           "zh": "callpatch serve --upstream http://127.0.0.1:8081 在本地反向代理的流式响应里运行同一套修复；干净流原样转发，需要修复时重新合成干净的 OpenAI SSE。",
           "en": "callpatch serve --upstream http://127.0.0.1:8081 runs the same repair on a local reverse proxy's streamed responses; clean streams pass through verbatim and broken ones are re-emitted as clean OpenAI SSE."
+        }
+      },
+      {
+        "title": {
+          "zh": "合法 JSON 不被改写",
+          "en": "Valid JSON stays untouched"
+        },
+        "body": {
+          "zh": "已经是合法 JSON 的参数直接原样返回——即使字符串值里含有 sentinel 文本，也不会被删改或记为修复。空模型和未知模型回退到 Qwen3 规则，未知模型会在 stderr 提示。",
+          "en": "Arguments that are already valid JSON pass through unchanged — even when a string value contains sentinel text, it is neither rewritten nor recorded as a repair. Empty and unknown model names fall back to Qwen3 rules, with a stderr notice for unknown models."
+        }
+      },
+      {
+        "title": {
+          "zh": "无法安全修复就回放原始流",
+          "en": "Replay instead of unsafe synthesis"
+        },
+        "body": {
+          "zh": "流里出现无法解析的 SSE 帧、多个 choice，或任一调用修复失败时，serve 放弃重新合成并回放上游原始字节，只在 stderr 说明原因；上游流中途读取失败返回 HTTP 502。--upstream 必须是带主机的 http/https URL。",
+          "en": "When the stream has an unparseable SSE frame, more than one choice, or any call that fails repair, serve vetoes synthesis and replays the original upstream bytes, explaining why on stderr; a mid-stream upstream read failure returns HTTP 502. --upstream must be an http/https URL with a host."
         }
       }
     ]
@@ -226,8 +246,8 @@
       "en": "Start with complete input"
     },
     "body": {
-      "zh": "需要 Go 1.24+。示例用 go run 执行源码，首次构建可能下载依赖；修复本身只读取本地文件。",
-      "en": "Requires Go 1.24+. The demo uses go run; initial building may fetch dependencies. The repair itself reads local files only."
+      "zh": "需要 Go 1.24+。示例用 go run 执行源码，首次构建可能下载依赖；修复本身只读取本地文件。serve 需要本地 OpenAI 兼容服务（例如 llama-server），把 Agent 的 OPENAI_BASE_URL 指向代理监听地址。",
+      "en": "Requires Go 1.24+. The demo uses go run; initial building may fetch dependencies. The repair itself reads local files only. serve needs a local OpenAI-compatible server (for example llama-server); point the agent's OPENAI_BASE_URL at the proxy listen address."
     },
     "steps": [
       {
@@ -243,6 +263,13 @@
           "en": "Run the supplied example"
         },
         "code": "go run ./cmd/callpatch repair --trace testdata/qwen3-broken.sse\ngo run ./cmd/callpatch repair --trace --model deepseek-v4 testdata/deepseek-broken.sse"
+      },
+      {
+        "title": {
+          "zh": "启动本地代理",
+          "en": "Start the local proxy"
+        },
+        "code": "llama-server -m Qwen3-... --port 8081\ncallpatch serve --upstream http://127.0.0.1:8081 --listen :8080"
       }
     ]
   },
@@ -258,6 +285,10 @@
     {
       "zh": "未知模型会回退 Qwen3 规则，需留意 stderr。",
       "en": "Unknown models fall back to Qwen3 rules; inspect stderr."
+    },
+    {
+      "zh": "serve 会缓冲整条上游流后再决定是否修复，首个字节要等到流结束；截断只有在流尾才能判定。",
+      "en": "serve buffers the whole upstream stream before deciding whether to repair, so the first byte waits for end-of-stream; truncation is only decidable at the tail."
     }
   ],
   "footer": {
