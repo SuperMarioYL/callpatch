@@ -1,7 +1,6 @@
 package spec
 
 import (
-	"bytes"
 	"encoding/json"
 
 	"github.com/SuperMarioYL/callpatch/internal/repair"
@@ -26,11 +25,11 @@ func init() {
 		Envelope:     EnvelopeDeltaAssembled,
 		FailureModes: []FailureMode{FailureTruncatedJSON, FailureUnbalancedBraces, FailureQuoteEscapeBreak},
 		Strategies:   []RepairStrategy{StrategyStripSentinels, StrategyBraceBalance},
+		// Sentinel text can appear inside a JSON string in an already-valid
+		// document; only invalid buffers are candidates for repair. Valid JSON
+		// always takes the pipeline's untouched passthrough path.
 		Detect: func(buf []byte) bool {
-			if !json.Valid(buf) {
-				return true
-			}
-			return bytes.Contains(buf, []byte(deepSeekSentinelOpen))
+			return !json.Valid(buf)
 		},
 		Repair: deepseekRepair,
 	})

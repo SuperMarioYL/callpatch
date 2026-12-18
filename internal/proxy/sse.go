@@ -42,6 +42,7 @@ type Chunk struct {
 // ToolCall is the reassembled view of one tool call across an SSE stream.
 type ToolCall struct {
 	Index     int
+	Choice    int
 	ID        string
 	Type      string
 	Name      string
@@ -49,10 +50,10 @@ type ToolCall struct {
 }
 
 // ChatStream is the full reassembled view of one chat-completions SSE body:
-// the tool calls (first-seen order, keyed by tool-call index — the
-// single-choice shape coding agents use), plus the per-choice accumulated
-// content and the final finish_reason, so the serve proxy can re-emit a
-// semantically equivalent stream when a repair rewrites the arguments.
+// the tool calls (first-seen order, keyed by choice plus tool-call index), plus
+// the per-choice accumulated content and the final finish_reason, so the serve
+// proxy can re-emit a semantically equivalent stream when a repair rewrites the
+// arguments.
 type ChatStream struct {
 	ID      string
 	Created int64
@@ -63,6 +64,11 @@ type ChatStream struct {
 	// Finish maps choice index to the final finish_reason ("" when the
 	// stream never carried one).
 	Finish map[int]string
+	// MalformedLines holds the 1-based line numbers of non-empty `data:`
+	// payloads that failed to unmarshal. Reassembly still skips them, but the
+	// serve proxy uses the signal to veto synthesis: dropping a malformed
+	// frame that carried a tool call would silently lose that call.
+	MalformedLines []int
 }
 
 // Reassemble parses an OpenAI-compatible SSE stream and accumulates, per tool
@@ -91,10 +97,16 @@ func ReassembleChatStream(r io.Reader) (*ChatStream, error) {
 		Content: map[int]string{},
 		Finish:  map[int]string{},
 	}
-	byIndex := map[int]*ToolCall{}
-	var order []int
+	type callKey struct {
+		choice int
+		index  int
+	}
+	byKey := map[callKey]*ToolCall{}
+	var order []callKey
 
+	lineNo := 0
 	for sc.Scan() {
+		lineNo++
 		line := sc.Bytes()
 		// SSE event framing: only `data:` lines carry JSON for chat completions.
 		data, ok := dataPayload(line)
@@ -104,9 +116,14 @@ func ReassembleChatStream(r io.Reader) (*ChatStream, error) {
 		if bytes.Equal(data, []byte("[DONE]")) {
 			break
 		}
+		if len(data) == 0 {
+			continue
+		}
 		var ch Chunk
 		if e := json.Unmarshal(data, &ch); e != nil {
-			// Skip unparseable deltas rather than aborting the whole reassembly.
+			// Skip unparseable deltas rather than aborting the whole reassembly,
+			// but record them so the proxy can veto synthesis over the loss.
+			cs.MalformedLines = append(cs.MalformedLines, lineNo)
 			continue
 		}
 		if ch.Model != "" {
@@ -126,11 +143,12 @@ func ReassembleChatStream(r io.Reader) (*ChatStream, error) {
 				cs.Finish[c.Index] = c.FinishReason
 			}
 			for _, tc := range c.Delta.ToolCalls {
-				call, exists := byIndex[tc.Index]
+				key := callKey{choice: c.Index, index: tc.Index}
+				call, exists := byKey[key]
 				if !exists {
-					call = &ToolCall{Index: tc.Index}
-					byIndex[tc.Index] = call
-					order = append(order, tc.Index)
+					call = &ToolCall{Index: tc.Index, Choice: c.Index}
+					byKey[key] = call
+					order = append(order, key)
 				}
 				if tc.ID != "" {
 					call.ID = tc.ID
@@ -148,8 +166,8 @@ func ReassembleChatStream(r io.Reader) (*ChatStream, error) {
 	if e := sc.Err(); e != nil {
 		return nil, e
 	}
-	for _, i := range order {
-		cs.Calls = append(cs.Calls, *byIndex[i])
+	for _, k := range order {
+		cs.Calls = append(cs.Calls, *byKey[k])
 	}
 	return cs, nil
 }

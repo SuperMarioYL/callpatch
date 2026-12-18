@@ -57,6 +57,12 @@ func (s *Server) Handler() http.Handler {
 		req.Header.Del("Accept-Encoding")
 	}
 	rp.ModifyResponse = s.repairChatStream
+	// A ModifyResponse error (for example a truncated upstream stream) must not
+	// be reported to the client as a complete response: trace it and answer 502.
+	rp.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, err error) {
+		s.logTrace(fmt.Sprintf("proxy error: %v", err))
+		http.Error(w, "Bad Gateway", http.StatusBadGateway)
+	}
 	return rp
 }
 
@@ -86,9 +92,9 @@ func (s *Server) repairChatStream(resp *http.Response) error {
 	body, err := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if err != nil {
-		// The stream could not be read to completion; replay what arrived
-		// rather than fabricating a response.
-		return replaceBody(resp, body)
+		// A truncated upstream stream must surface as a proxy failure rather
+		// than a clean 200 carrying partial bytes as if it were complete.
+		return fmt.Errorf("upstream read failed: %w", err)
 	}
 	return s.repairSSEBody(resp, body)
 }
@@ -124,6 +130,9 @@ func (s *Server) repairSSEBody(resp *http.Response, body []byte) error {
 			repairedLines = append(repairedLines, rpt.TraceLine(tc.Index, tc.Name))
 		}
 	}
+	if !anyRepair && !anyFailed {
+		return replaceBody(resp, body)
+	}
 	if anyFailed {
 		// A repair that cannot produce valid JSON must not be laundered into a
 		// synthesized stream: synthesize drops unparseable chunks, re-parents
@@ -136,7 +145,16 @@ func (s *Server) repairSSEBody(resp *http.Response, body []byte) error {
 		s.logTrace("stream replayed unmodified: one or more tool calls could not be repaired")
 		return replaceBody(resp, body)
 	}
-	if !anyRepair {
+	// Synthesis assumes the single-choice shape and a fully parsed stream.
+	// Anything else (multi-choice attribution, or a malformed frame that may
+	// have carried another tool call) is replayed verbatim rather than
+	// dropping or re-parenting calls the upstream sent.
+	if choices := streamChoiceIndexes(cs); len(choices) > 1 {
+		s.logTrace(fmt.Sprintf("synthesis vetoed: multi-choice stream (%d choices); stream replayed unmodified", len(choices)))
+		return replaceBody(resp, body)
+	}
+	if len(cs.MalformedLines) > 0 {
+		s.logTrace(fmt.Sprintf("repair failed: malformed SSE frame at line %d; stream replayed unmodified", cs.MalformedLines[0]))
 		return replaceBody(resp, body)
 	}
 	for _, line := range repairedLines {
@@ -198,32 +216,38 @@ type synthFunction struct {
 	Arguments string `json:"arguments,omitempty"`
 }
 
+// streamChoiceIndexes returns the sorted choice indices observed across the
+// reassembled content, finish reasons and tool calls.
+func streamChoiceIndexes(cs *ChatStream) []int {
+	seen := map[int]bool{}
+	for idx := range cs.Content {
+		seen[idx] = true
+	}
+	for idx := range cs.Finish {
+		seen[idx] = true
+	}
+	for _, tc := range cs.Calls {
+		seen[tc.Choice] = true
+	}
+	choices := make([]int, 0, len(seen))
+	for idx := range seen {
+		choices = append(choices, idx)
+	}
+	sort.Ints(choices)
+	return choices
+}
+
 // synthesize renders a clean OpenAI SSE stream from a reassembled ChatStream
 // whose tool calls have already been repaired: one role delta per choice, a
 // content delta when the stream carried text, one delta per tool call with the
 // full repaired arguments, the finish_reason chunk, and the [DONE] sentinel.
-// It assumes the single-choice shape coding agents use (calls are keyed by
-// tool-call index); multi-choice tool-calling streams are replayed verbatim by
-// the caller when they need no repair.
+// It assumes the single-choice shape coding agents use; the caller vetoes
+// synthesis for multi-choice streams and replays them verbatim.
 func synthesize(cs *ChatStream) ([]byte, error) {
-	choices := make([]int, 0, len(cs.Finish)+len(cs.Content))
-	seen := map[int]bool{}
-	for idx := range cs.Finish {
-		if !seen[idx] {
-			seen[idx] = true
-			choices = append(choices, idx)
-		}
-	}
-	for idx := range cs.Content {
-		if !seen[idx] {
-			seen[idx] = true
-			choices = append(choices, idx)
-		}
-	}
+	choices := streamChoiceIndexes(cs)
 	if len(choices) == 0 {
 		choices = []int{0}
 	}
-	sort.Ints(choices)
 
 	var buf bytes.Buffer
 	meta := func(choiceIdx int, delta synthDelta, finish *string) synthChunk {
@@ -263,7 +287,7 @@ func synthesize(cs *ChatStream) ([]byte, error) {
 			Type:     tc.Type,
 			Function: synthFunction{Name: tc.Name, Arguments: tc.Arguments},
 		}}}
-		if err := emit(meta(0, delta, nil)); err != nil {
+		if err := emit(meta(tc.Choice, delta, nil)); err != nil {
 			return nil, err
 		}
 	}
