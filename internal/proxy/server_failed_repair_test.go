@@ -32,6 +32,11 @@ func TestServe_MixedRepairabilityReplaysVerbatim(t *testing.T) {
 	assert.Equal(t, mixed, body,
 		"one unrepairable call must veto synthesis for the whole stream")
 	assert.Contains(t, trace.String(), "repair failed:")
+	assert.Contains(t, trace.String(), "call[1]",
+		"the failed call must be named in the trace")
+	assert.NotContains(t, trace.String(), "repaired: qwen3 call[0]",
+		"no repaired trace may be logged for a call whose repair was discarded")
+	assert.Contains(t, trace.String(), "replayed unmodified")
 }
 
 // TestServe_RepairableStreamStillSynthesized pins the complement: when every
@@ -43,7 +48,7 @@ func TestServe_RepairableStreamStillSynthesized(t *testing.T) {
 		"data: {\"id\":\"c5\",\"object\":\"chat.completion.chunk\",\"model\":\"qwen3\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n" +
 		"data: [DONE]\n\n"
 	up := newUpstream(t, []byte(broken))
-	front, _ := newProxy(t, up)
+	front, trace := newProxy(t, up)
 
 	resp, body := postChatCompletion(t, front)
 
@@ -53,4 +58,7 @@ func TestServe_RepairableStreamStillSynthesized(t *testing.T) {
 	require.Len(t, cs.Calls, 1)
 	assert.JSONEq(t, `{"city":"北京"}`, cs.Calls[0].Arguments)
 	assert.Contains(t, body, "data: [DONE]")
+	assert.Contains(t, trace.String(), "repaired: qwen3 call[0]",
+		"a delivered repair must still be traced")
+	assert.NotContains(t, trace.String(), "replayed unmodified")
 }

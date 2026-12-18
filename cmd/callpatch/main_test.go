@@ -2,16 +2,40 @@ package main
 
 import (
 	"bytes"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// lockedBuffer is a concurrency-safe log sink for reading a subprocess's
+// stderr while it is still running.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
 
 // TestRepairCommand_Trace runs the real CLI against a recorded Qwen3 failure
 // trace and asserts it prints the repaired tool-call JSON (stdout) plus a
@@ -142,4 +166,76 @@ func TestServeCommand_MissingUpstream(t *testing.T) {
 	out, err := runCallpatch(t, "serve")
 	require.Error(t, err)
 	assert.Contains(t, out, "--upstream is required")
+}
+
+// TestServeCommand_HostlessUpstreamRejected guards the v0.5.0 fix: url.Parse
+// accepts "http://", "http:foo" and "http:///path" with an empty host/opaque
+// part, so serve used to print a serving line and then 502 every request. The
+// CLI must fail fast with the existing invalid --upstream URL error.
+func TestServeCommand_HostlessUpstreamRejected(t *testing.T) {
+	for _, upstream := range []string{
+		"http://",
+		"http:foo",
+		"http:///path",
+		"ftp://127.0.0.1:1",
+	} {
+		t.Run(upstream, func(t *testing.T) {
+			out, err := runCallpatch(t, "serve", "--upstream", upstream, "--listen", "127.0.0.1:0")
+			require.Error(t, err)
+			assert.Contains(t, out, "invalid --upstream URL")
+			assert.NotContains(t, out, "serving on",
+				"an invalid upstream must never report startup success")
+		})
+	}
+}
+
+// TestServeCommand_ValidUpstreamProxies is the control for the URL validation:
+// a valid upstream starts the server and proxies a request to HTTP 200.
+func TestServeCommand_ValidUpstreamProxies(t *testing.T) {
+	root := repoRoot(t)
+	bin := filepath.Join(t.TempDir(), "callpatch")
+	build := exec.Command("go", "build", "-o", bin, "./cmd/callpatch")
+	build.Dir = root
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build failed: %v\n%s", err, out)
+	}
+
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("upstream-ok"))
+	}))
+	t.Cleanup(up.Close)
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := l.Addr().String()
+	require.NoError(t, l.Close())
+
+	cmd := exec.Command(bin, "serve", "--upstream", up.URL, "--listen", addr)
+	stderr := &lockedBuffer{}
+	cmd.Stderr = stderr
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+
+	client := &http.Client{Timeout: 500 * time.Millisecond}
+	deadline := time.Now().Add(10 * time.Second)
+	var lastErr error
+	for time.Now().Before(deadline) {
+		resp, err := client.Post("http://"+addr+"/v1/models", "application/json", bytes.NewBufferString(`{}`))
+		if err == nil {
+			var body bytes.Buffer
+			_, _ = body.ReadFrom(resp.Body)
+			resp.Body.Close()
+			assert.Equal(t, http.StatusOK, resp.StatusCode, "stdout/stderr: %s", stderr.String())
+			assert.Equal(t, "upstream-ok", body.String())
+			assert.Contains(t, stderr.String(), "serving on")
+			return
+		}
+		lastErr = err
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("serve did not proxy a request in time: %v\nstderr: %s", lastErr, stderr.String())
 }

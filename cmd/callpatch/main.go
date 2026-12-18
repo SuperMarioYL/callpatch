@@ -25,7 +25,7 @@ import (
 	"github.com/SuperMarioYL/callpatch/internal/spec"
 )
 
-const version = "0.4.0"
+const version = "0.5.0"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -171,7 +171,7 @@ func serveCmd(args []string) error {
 		return errors.New("--upstream is required (e.g. --upstream http://127.0.0.1:8081)")
 	}
 	u, err := url.Parse(*upstream)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Opaque != "" {
 		return fmt.Errorf("invalid --upstream URL %q", *upstream)
 	}
 

@@ -4,6 +4,24 @@ All notable changes to CallPatch are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [SemVer](https://semver.org/).
 
+## [0.5.0] - 2026-12-19
+
+### Changed
+
+- Version bumped to 0.5.0 in lockstep across the CLI, `VERSION`, README badges
+  and website metadata. The repair and proxy fixes for this release are
+  documented here as they land.
+
+### Fixed
+
+- `callpatch serve` now rejects hostless or opaque `--upstream` URLs (`http://`,
+  `http:foo`, `http:///path`) at startup with the existing `invalid --upstream
+  URL` error instead of reporting a serving line and returning 502 for every
+  request.
+- The proxy no longer logs a successful repair for a call whose repair is
+  discarded when a later call fails and the upstream stream is replayed
+  unmodified; only the failed call and the verbatim replay are traced.
+
 ## [0.4.0] - 2026-11-16
 
 ### Fixed

@@ -105,19 +105,24 @@ func (s *Server) repairSSEBody(resp *http.Response, body []byte) error {
 
 	// Fast path: a stream whose tool calls are all already valid is replayed
 	// byte-identically — the proxy leaves clean sessions undistorted (and
-	// quiet: only repairs and failures are traced).
+	// quiet: only repairs and failures are traced). Per-call traces are
+	// collected, not logged, until the delivery decision is final: a later
+	// veto must not leave stderr claiming a repair the client never received.
 	anyRepair := false
 	anyFailed := false
+	var repairedLines, failedLines []string
 	for i, tc := range cs.Calls {
 		clean, rpt := pipe.Repair([]byte(tc.Arguments))
+		cs.Calls[i].Arguments = string(clean)
 		if rpt.Err != nil {
 			anyFailed = true
+			failedLines = append(failedLines, rpt.TraceLine(tc.Index, tc.Name))
+			continue
 		}
-		if rpt.Repaired || rpt.Err != nil {
+		if rpt.Repaired {
 			anyRepair = true
-			s.logTrace(rpt.TraceLine(tc.Index, tc.Name))
+			repairedLines = append(repairedLines, rpt.TraceLine(tc.Index, tc.Name))
 		}
-		cs.Calls[i].Arguments = string(clean)
 	}
 	if anyFailed {
 		// A repair that cannot produce valid JSON must not be laundered into a
@@ -125,10 +130,17 @@ func (s *Server) repairSSEBody(resp *http.Response, body []byte) error {
 		// every tool call to choice 0 and fabricates a finish_reason. Replay
 		// the upstream bytes verbatim — the same "replay what arrived rather
 		// than fabricating" contract as the read-error path above.
+		for _, line := range failedLines {
+			s.logTrace(line)
+		}
+		s.logTrace("stream replayed unmodified: one or more tool calls could not be repaired")
 		return replaceBody(resp, body)
 	}
 	if !anyRepair {
 		return replaceBody(resp, body)
+	}
+	for _, line := range repairedLines {
+		s.logTrace(line)
 	}
 	synthesized, err := synthesize(cs)
 	if err != nil {
