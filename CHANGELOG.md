@@ -9,18 +9,44 @@ All notable changes to CallPatch are documented here. The format follows
 ### Changed
 
 - Version bumped to 0.5.0 in lockstep across the CLI, `VERSION`, README badges
-  and website metadata. The repair and proxy fixes for this release are
-  documented here as they land.
+  and website metadata.
 
 ### Fixed
 
-- `callpatch serve` now rejects hostless or opaque `--upstream` URLs (`http://`,
+- **Valid JSON containing sentinel text passes through untouched.** DeepSeek-V4
+  detection fired on any `<｜` byte sequence even when the arguments buffer was
+  already valid JSON, so a string value such as
+  `{"content":"<｜begin▁of▁sentence｜>"}` had the sentinel deleted and was
+  reported as repaired. Detection now fires only for invalid JSON; genuine
+  sentinel leaks in broken buffers still repair to the same JSON as before.
+- **Trailing backticks inside an unterminated string are preserved.**
+  `RestitchFence` treated any trailing backtick run as the Qwen3 closing
+  envelope without tracking JSON string state, so a truncation inside an open
+  string value ending with a markdown fence lost those bytes and claimed a
+  repair. The fence now counts as a closing envelope only when the scan ends
+  outside a JSON string; in-string backticks are left for brace balancing to
+  close.
+- **A mid-stream upstream read failure returns HTTP 502.** `serve` used to
+  discard the `io.ReadAll` error on a truncated upstream stream and rewrite
+  `Content-Length` to the partial bytes, delivering an incomplete response as a
+  clean 200 with no trace. The error now reaches the proxy error handler, which
+  logs a `proxy error:` trace and returns 502.
+- **Successful repairs are no longer traced when the stream is replayed
+  unmodified.** Per-call traces are collected until the delivery decision is
+  final; when a later call fails repair and the original upstream bytes are
+  replayed, only the failed call and the replay notice are logged.
+- **Malformed SSE frames veto synthesis.** A non-empty `data:` line that fails
+  JSON unmarshal is recorded; if another call needed repair, `serve` replays
+  the original upstream bytes and logs a failure trace naming the frame instead
+  of synthesizing a stream that silently omits the malformed frame's tool call.
+- **Multi-choice streams with a repaired call are replayed verbatim.** Tool
+  calls are reassembled by choice and tool-call index; when more than one choice
+  is present, `serve` replays the original upstream bytes instead of
+  re-parenting every repaired call to choice 0.
+- **`callpatch serve` rejects hostless or opaque `--upstream` URLs** (`http://`,
   `http:foo`, `http:///path`) at startup with the existing `invalid --upstream
   URL` error instead of reporting a serving line and returning 502 for every
   request.
-- The proxy no longer logs a successful repair for a call whose repair is
-  discarded when a later call fails and the upstream stream is replayed
-  unmodified; only the failed call and the verbatim replay are traced.
 
 ## [0.4.0] - 2026-11-16
 

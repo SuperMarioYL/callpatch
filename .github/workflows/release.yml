@@ -25,6 +25,9 @@ jobs:
                 -o "dist/callpatch-${os}-${arch}${ext}" ./cmd/callpatch
             done
           done
+      - name: Write checksums
+        run: |
+          (cd dist && sha256sum callpatch-* > checksums.txt)
       - name: Upload release assets
         env:
           GH_TOKEN: ${{ github.token }}

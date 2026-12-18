@@ -11,9 +11,9 @@ import (
 )
 
 // TestVersionLockstep asserts every version surface reports the same version:
-// the VERSION file, the CLI `callpatch version` output, and the website
-// manifest's meta.content_version. A drift between any two surfaces is how a
-// release ships claiming the wrong version.
+// the VERSION file, the CLI `callpatch version` output, the website manifest's
+// meta.content_version, and the recorded demo metadata. A drift between any
+// two surfaces is how a release ships claiming the wrong version.
 func TestVersionLockstep(t *testing.T) {
 	want := "0.5.0"
 
@@ -34,6 +34,13 @@ func TestVersionLockstep(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(siteRaw, &site), "web/site.json must stay valid JSON")
 	assert.Equal(t, want, site.Meta.ContentVersion, "web/site.json meta.content_version must be %s", want)
+
+	demoRaw := mustRead(t, filepath.Join(root, "docs", "demo-results.json"))
+	var demo struct {
+		Version string `json:"version"`
+	}
+	require.NoError(t, json.Unmarshal(demoRaw, &demo), "docs/demo-results.json must stay valid JSON")
+	assert.Equal(t, want, demo.Version, "docs/demo-results.json version must be %s", want)
 }
 
 func mustRead(t *testing.T, path string) []byte {

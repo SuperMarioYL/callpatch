@@ -32,7 +32,7 @@ The rule registry is in [internal/spec](internal/spec/), with the pipeline in [p
 
 ## Install
 
-Requires Go 1.24+. The demo uses go run; initial building may fetch dependencies. The repair itself reads local files only.
+Requires Go 1.24+. The demo uses go run; initial building may fetch dependencies. The repair itself reads local files only. The release workflow cross-builds linux/darwin/windows amd64+arm64 binaries with SHA-256 checksums for each `v*` tag.
 
 ```bash
 git clone https://github.com/SuperMarioYL/callpatch.git
@@ -55,7 +55,7 @@ Inputs are in [testdata](testdata/), with commands in [examples/presentation_dem
 
 `repair [--trace] [--model NAME] FILE.sse` is the offline command. --trace is a boolean switch and the file is positional; --model overrides the stream model. function.arguments remains a JSON-containing string and needs parsing by consumers. Arguments that are still invalid JSON after repair are emitted with `"_repaired": false`, a `repair failed:` stderr line, and a non-zero exit — the tool never claims a repair it cannot verify.
 
-Deterministic repair covers: stripping a leading/trailing code fence and sentinel runs, dangling escapes and escape parity, closing unbalanced brackets, escaping raw newlines/tabs inside string values, and truncation that lands at a comma, colon or partial key — that last shape drops only the incomplete trailing member and keeps every complete field, never inventing a value.
+Deterministic repair covers: stripping a leading/trailing code fence and sentinel runs, dangling escapes and escape parity, closing unbalanced brackets, escaping raw newlines/tabs inside string values, and truncation that lands at a comma, colon or partial key — that last shape drops only the incomplete trailing member and keeps every complete field, never inventing a value. Arguments that are already valid JSON pass through unchanged, even when a string value contains sentinel text; that is not counted as a repair.
 
 `serve --upstream URL [--listen :8080] [--model NAME]` is the live proxy command added in v0.2:
 
@@ -66,6 +66,8 @@ callpatch serve --upstream http://127.0.0.1:8081 --listen :8080
 ```
 
 The proxy works only on streamed /v1/chat/completions responses: the SSE body is buffered and reassembled, run through the same repair pipeline, re-synthesized as a clean OpenAI chunk stream when a repair fired, and replayed byte-identically when nothing needed repair. `repaired: ...` traces go to stderr. Non-chat requests (e.g. /v1/models) are forwarded verbatim. If the upstream compresses its response, the proxy obtains the uncompressed stream before repairing, so `Accept-Encoding` can never make repair silently do nothing. Buffering means the first byte waits for the upstream stream to end — truncation is only decidable at end-of-stream, which is the semantic trade-off of repair.
+
+An upstream read failure mid-stream (for example a connection cut short) is traced as `proxy error:` and returned as HTTP 502 rather than delivered as a complete 200. If the stream contains an unparseable SSE frame, more than one choice, or any call whose repair fails, the proxy vetoes synthesis and replays the original upstream bytes verbatim, explaining why on stderr — it does not drop or re-attribute a tool call, and does not log `repaired ... ok` for a repair it did not deliver. `--upstream` must be an http/https URL with a host; hostless forms such as `http://` fail at startup.
 
 ## Recorded demo
 

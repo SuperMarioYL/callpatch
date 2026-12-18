@@ -1,6 +1,6 @@
 {
-  "version": "0.1.0",
-  "scope": "Offline repair of supplied SSE fixtures. JSON syntactic repair is demonstrated; live proxying and semantic correctness of inferred arguments are not.",
+  "version": "0.5.0",
+  "scope": "Offline repair of the supplied SSE fixtures (the serve proxy is implemented and covered by tests; the recorded steps exercise the offline repair command only). JSON syntactic repair is demonstrated; exact recovery of pre-truncation intent is not.",
   "inputs": [
     {
       "path": "testdata/qwen3-broken.sse",
